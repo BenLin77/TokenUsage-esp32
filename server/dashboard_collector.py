@@ -850,8 +850,11 @@ def compact_tui_reset(value: str, now: datetime) -> str:
 def normalized_claude_quota(usage: object) -> dict | None:
   if not isinstance(usage, dict) or any(not isinstance(usage.get(window), dict) for window in ("h5", "weekly")):
     return None
+  if "fable" in usage and not isinstance(usage["fable"], dict):
+    return None
   normalized = {}
-  for window in ("h5", "weekly"):
+  # "fable" is optional: only plans with a separate Fable weekly limit have it.
+  for window in [w for w in ("h5", "weekly", "fable") if w in usage]:
     block = usage[window]
     reset = block.get("reset")
     reset = reset if isinstance(reset, str) and reset else "--"
@@ -1080,6 +1083,11 @@ def parse_claude_status(capture: str, now: datetime, warning_capture: str | None
       r"Current week(?: \(all models\))?\s+(?:\d+%\s+)?(\d+)%\s+used\s+Resets\s+([^\n]+)",
       capture,
   )
+  # A separate Fable weekly limit, when the plan has one.
+  fable_match = last_match(
+      r"Current week \(Fable\)\s+(?:\d+%\s+)?(\d+)%\s+used\s+Resets\s+([^\n]+)",
+      capture,
+  )
   # The session row is drawn above the week row, so a frame that already shows
   # the week but no session row means the plan has no 5h window.
   if not week_match:
@@ -1095,6 +1103,11 @@ def parse_claude_status(capture: str, now: datetime, warning_capture: str | None
           "reset": compact_tui_reset(week_match.group(2), now),
       },
   }
+  if fable_match:
+    result["fable"] = {
+        "used_pct": max(0, min(100, int(fable_match.group(1)))),
+        "reset": compact_tui_reset(fable_match.group(2), now),
+    }
   if warning_capture is not None:
     warning = last_match(r"You've used\s+(\d+)%\s+of your weekly limit", warning_capture)
     if warning and int(warning.group(1)) != result["weekly"]["used_pct"]:
@@ -1710,7 +1723,7 @@ def build_dashboard() -> dict:
   claude, claude_ok = safe_usage("claude", claude_usage, now, week_start)
   codex, codex_ok = safe_usage("codex", codex_usage, now, week_start)
   for usage in (claude, codex):
-    for window in ("h5", "weekly"):
+    for window in ("h5", "weekly", "fable"):
       block = usage.get(window)
       if isinstance(block, dict) and "reset" in block:
         block["reset"] = reset_countdown(block["reset"], now)

@@ -97,7 +97,8 @@ the "API Payload" section of `README.md`). Shape:
   "weather": { "city","temp_c","condition","label","rain_pct","rain_mm",
                "is_raining","rain_alert","weekday","day","month","year","date",
                "hourly": [ {"t":"14","temp":34,"rain":45}, ... up to 6 ] },
-  "claude":  { "h5": {"used_pct","reset","tokens","cost_twd"}, "weekly": {…} },
+  "claude":  { "h5": {"used_pct","reset","tokens","cost_twd"}, "weekly": {…},
+               "fable": {"used_pct","reset"} /* optional */ },
   "codex":   { "h5": {"used_pct","reset","tokens","cost_twd"}, "weekly": {…} },
   "meta":    { "source","generated_at","timezone" }
 }
@@ -176,7 +177,10 @@ touching `board_config.h` or the render target.
   directly with `/usage` (Tab-cycling inside `/status` stopped reaching it in
   Claude Code 2.1.316) (`claude_usage_from_tui` → `parse_claude_status`). The
   weekly row is required; a frame without a `Current session` row means the plan
-  has no 5h window (Max 20x since 2026-10-31) and `h5` is `status: "no_limit"`. A read younger than
+  has no 5h window (Max 20x since 2026-10-31) and `h5` is `status: "no_limit"`. A
+  `Current week (Fable)` row becomes the optional `claude.fable` window; when it is
+  present the firmware's Claude tile and detail page show Weekly + Fable instead of
+  5hr + Weekly (and low-quota alerts follow the shown pair). A read younger than
   `DASH_CLAUDE_QUOTA_REFRESH` seconds (default 300) is served as live without
   relaunching the TUI (each launch costs ~30 s CPU). A failed TUI read falls back
   to the last good value for `DASH_CLAUDE_QUOTA_CACHE_TTL` seconds (default 900,

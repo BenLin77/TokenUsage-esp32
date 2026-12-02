@@ -858,6 +858,24 @@ class CollectorReliabilityTests(unittest.TestCase):
 
     self.assertEqual(5, usage["h5"]["used_pct"])
     self.assertEqual(44, usage["weekly"]["used_pct"])
+    # The Fable row is its own window, so the dashboard can show Weekly + Fable.
+    self.assertEqual({"used_pct": 59, "reset": "Oct 16, 5:00pm"}, usage["fable"])
+    self.assertEqual(usage, collector.normalized_claude_quota(usage))
+
+    with tempfile.TemporaryDirectory() as tmpdir, patch.object(collector, "CLAUDE_QUOTA_CACHE_PATH", Path(tmpdir) / "cache.json"):
+      collector.write_claude_quota_cache(now, usage)
+      self.assertEqual(usage, collector.read_claude_quota_cache(now, 300))
+      with patch.object(collector, "claude_usage_from_tui", return_value="parse_failed"):
+        stale = collector.claude_usage(now + timedelta(seconds=collector.CLAUDE_QUOTA_REFRESH + 60), now)
+    self.assertEqual("cached", stale["fable"]["status"])
+
+  def test_claude_status_without_fable_row_has_no_fable_window(self) -> None:
+    now = datetime(2026, 10, 12, 10, 0, tzinfo=collector.TZ)
+    capture = (
+        "Current session\n5% 5% used\nResets 1:30pm (Asia/Taipei)\n"
+        "Current week (all models)\n44% 44% used\nResets Oct 16, 5pm (Asia/Taipei)\n"
+    )
+    self.assertNotIn("fable", collector.parse_claude_status(capture, now))
 
   def test_claude_status_without_session_row_is_a_plan_without_5h_limit(self) -> None:
     # Real node5 /usage capture, 2026-11-02 (Max 20x has no 5h window). Requiring

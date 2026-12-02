@@ -177,6 +177,8 @@ struct DashboardState {
   WeatherState weather;
   QuotaState claude5h{"5hr", 28, "14:30"};
   QuotaState claudeWeekly{"Weekly", 59, "Mon"};
+  QuotaState claudeFable{"Fable", 0, "--"};
+  bool claudeHasFable = false;  // the plan has a separate Fable weekly limit
   QuotaState codex5h{"5hr", 12, "15:10"};
   QuotaState codexWeekly{"Weekly", 37, "Mon"};
   AgentChart claudeChart;
@@ -427,9 +429,13 @@ bool agentCritical(const QuotaState& h5, const QuotaState& weekly) {
   return quotaCritical(h5) || quotaCritical(weekly);
 }
 
+// With a separate Fable limit, Claude shows Weekly + Fable instead of 5hr + Weekly.
+const QuotaState& claudeTopQuota() { return state.claudeHasFable ? state.claudeWeekly : state.claude5h; }
+const QuotaState& claudeBottomQuota() { return state.claudeHasFable ? state.claudeFable : state.claudeWeekly; }
+
 bool anyQuotaCritical() {
   return agentCritical(state.codex5h, state.codexWeekly) ||
-         agentCritical(state.claude5h, state.claudeWeekly);
+         agentCritical(claudeTopQuota(), claudeBottomQuota());
 }
 
 // True when either usage bar has gone red (danger zone) — the agent is nearly
@@ -985,9 +991,10 @@ void drawCodexMascot(int x, int y, bool doze) {
   if (doze) drawSleepZ(x + 34, y - 4, COLOR_TEXT);
 }
 
-void drawAgentTile(int x, int y, const String& title, uint32_t accent, const QuotaState& h5, const QuotaState& weekly, bool codex) {
+void drawAgentTile(int x, int y, const String& title, uint32_t accent, const char* topLabel, const QuotaState& top,
+                   const char* bottomLabel, const QuotaState& bottom, bool codex) {
   drawPanel(x, y, 146, 224);
-  bool doze = agentDozing(h5, weekly);
+  bool doze = agentDozing(top, bottom);
   // A dozing mascot nods slowly (2px, every other frame) instead of the lively
   // 4-frame bob, so a maxed-out agent reads as sleepy rather than perky.
   int bob = doze ? (animationFrame % 2 ? 1 : 0)
@@ -1005,16 +1012,17 @@ void drawAgentTile(int x, int y, const String& title, uint32_t accent, const Quo
   gfx->setFont(&fonts::Font2);
 
   // Window labels stay English in Chinese mode too (time units untranslated).
-  drawQuotaBlock(x + 14, y + 64, 118, "5hr", h5, accent);
-  drawQuotaBlock(x + 14, y + 148, 118, "Weekly", weekly, accent);
+  drawQuotaBlock(x + 14, y + 64, 118, topLabel, top, accent);
+  drawQuotaBlock(x + 14, y + 148, 118, bottomLabel, bottom, accent);
 }
 
 void drawDashboard() {
   gfx->fillScreen(COLOR_BG);
 
   drawWeatherTile();
-  drawAgentTile(8, 248, "Codex", COLOR_CODEX, state.codex5h, state.codexWeekly, true);
-  drawAgentTile(166, 248, "Claude", COLOR_CLAUDE, state.claude5h, state.claudeWeekly, false);
+  drawAgentTile(8, 248, "Codex", COLOR_CODEX, "5hr", state.codex5h, "Weekly", state.codexWeekly, true);
+  drawAgentTile(166, 248, "Claude", COLOR_CLAUDE, state.claudeHasFable ? "Weekly" : "5hr", claudeTopQuota(),
+                state.claudeHasFable ? "Fable" : "Weekly", claudeBottomQuota(), false);
   present();
 }
 
@@ -1243,6 +1251,8 @@ bool fetchDashboardState() {
 
   applyQuota(doc["claude"]["h5"], state.claude5h);
   applyQuota(doc["claude"]["weekly"], state.claudeWeekly);
+  state.claudeHasFable = !doc["claude"]["fable"].isNull();
+  applyQuota(doc["claude"]["fable"], state.claudeFable);
   applyQuota(doc["codex"]["h5"], state.codex5h);
   applyQuota(doc["codex"]["weekly"], state.codexWeekly);
   applyChart(doc["claude"], state.claudeChart);
@@ -1429,7 +1439,7 @@ void drawRateSummary(int x, int y, const char* label, const QuotaState& quota) {
   gfx->setCursor(x, y);
   gfx->print(label);
   gfx->setTextColor(quota.display.known ? colorForRemaining(rem) : COLOR_MUTED, COLOR_PANEL);
-  gfx->setCursor(x + 44, y);
+  gfx->setCursor(x + std::max(44, (int)gfx->textWidth(label) + 8), y);
   if (quota.display.conflict || quota.display.noLimit) {
     gfx->print(remainingText);
   } else if (quota.display.known) {
@@ -1445,8 +1455,10 @@ void drawRateSummary(int x, int y, const char* label, const QuotaState& quota) {
   gfx->setFont(&fonts::Font2);
 }
 
+// `fable` is non-null when the plan has a separate Fable limit: the page then
+// shows Weekly + Fable instead of 5h + Weekly.
 void drawDetailPage(const char* title, uint32_t accent, const QuotaState& h5,
-                    const QuotaState& weekly, const AgentChart& chart) {
+                    const QuotaState& weekly, const QuotaState* fable, const AgentChart& chart) {
   gfx->fillScreen(COLOR_BG);
   drawPanel(8, 8, 304, 464);
   drawBackButton();
@@ -1512,17 +1524,26 @@ void drawDetailPage(const char* title, uint32_t accent, const QuotaState& h5,
   gfx->drawFastHLine(28, 326, 256, COLOR_RULE);
 
   // Compact rate-limit summary for both windows.
-  drawRateSummary(28, 344, "5h", h5);
-  drawRateSummary(28, 378, "Wk", weekly);
+  if (fable) {
+    drawRateSummary(28, 344, "Wk", weekly);
+    drawRateSummary(28, 378, "Fable", *fable);
+  } else {
+    drawRateSummary(28, 344, "5h", h5);
+    drawRateSummary(28, 378, "Wk", weekly);
+  }
 
   // Per-window tokens plus the all-time lifetime total, small.
   setUiFont();
   gfx->setTextSize(1);
   gfx->setTextColor(COLOR_MUTED, COLOR_PANEL);
   gfx->setCursor(28, 410);
-  gfx->printf("5h %s tok", formatTokens(h5.tokens).c_str());
-  gfx->setCursor(28, 428);
-  gfx->printf("Wk %s tok", formatTokens(weekly.tokens).c_str());
+  if (fable) {
+    gfx->printf("Wk %s tok", formatTokens(weekly.tokens).c_str());
+  } else {
+    gfx->printf("5h %s tok", formatTokens(h5.tokens).c_str());
+    gfx->setCursor(28, 428);
+    gfx->printf("Wk %s tok", formatTokens(weekly.tokens).c_str());
+  }
   gfx->setCursor(28, 446);
   gfx->printf(tr("All-time %s tok", "累計 %s tok"), formatTokens(chart.totalTok).c_str());
 
@@ -2421,8 +2442,9 @@ void drawCurrentView() {
   gfx->setTextSize(1);
   switch (view) {
     case View::Dashboard: drawDashboard(); break;
-    case View::DetailCodex: drawDetailPage("Codex", COLOR_CODEX, state.codex5h, state.codexWeekly, state.codexChart); break;
-    case View::DetailClaude: drawDetailPage("Claude", COLOR_CLAUDE, state.claude5h, state.claudeWeekly, state.claudeChart); break;
+    case View::DetailCodex: drawDetailPage("Codex", COLOR_CODEX, state.codex5h, state.codexWeekly, nullptr, state.codexChart); break;
+    case View::DetailClaude: drawDetailPage("Claude", COLOR_CLAUDE, state.claude5h, state.claudeWeekly,
+                                             state.claudeHasFable ? &state.claudeFable : nullptr, state.claudeChart); break;
     case View::Weather: drawWeatherPage(); break;
     case View::Settings: drawSettingsPage(); break;
     case View::WifiScan: drawWifiScanPage(); break;
