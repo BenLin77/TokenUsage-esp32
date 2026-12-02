@@ -3,10 +3,12 @@
 
 from __future__ import annotations
 
+import io
 import json
 import unittest
 import sys
 import tempfile
+from contextlib import redirect_stderr
 from types import SimpleNamespace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -868,6 +870,36 @@ class CollectorReliabilityTests(unittest.TestCase):
       with patch.object(collector, "claude_usage_from_tui", return_value="parse_failed"):
         stale = collector.claude_usage(now + timedelta(seconds=collector.CLAUDE_QUOTA_REFRESH + 60), now)
     self.assertEqual("cached", stale["fable"]["status"])
+
+  def test_claude_read_missing_fable_row_keeps_last_fable_until_its_reset(self) -> None:
+    # 2026-12-02: a /usage read without the Fable row flipped the board
+    # between Weekly + Fable and 5hr + Weekly.
+    now = datetime(2026, 12, 2, 16, 0, tzinfo=collector.TZ)
+    cached = {
+        "h5": {"reset": "--", "status": "no_limit"},
+        "weekly": {"used_pct": 53, "reset": "Dec 4, 5:00pm"},
+        "fable": {"used_pct": 91, "reset": "Dec 4, 5:00pm"},
+    }
+    fresh = {
+        "h5": {"reset": "--", "status": "no_limit"},
+        "weekly": {"used_pct": 54, "reset": "Dec 4, 5:00pm"},
+    }
+    later = now + timedelta(seconds=collector.CLAUDE_QUOTA_REFRESH + 60)
+    with tempfile.TemporaryDirectory() as tmpdir, patch.object(collector, "CLAUDE_QUOTA_CACHE_PATH", Path(tmpdir) / "cache.json"), \
+         patch.object(collector, "claude_usage_from_tui", return_value=dict(fresh)), \
+         redirect_stderr(io.StringIO()):
+      collector.write_claude_quota_cache(now, cached)
+      usage = collector.claude_usage(later, now)
+    self.assertEqual(54, usage["weekly"]["used_pct"])
+    self.assertEqual({"used_pct": 91, "reset": "Dec 4, 5:00pm", "status": "cached"}, usage["fable"])
+
+    # Past the Fable reset the old reading is dropped, not carried forever.
+    past_reset = datetime(2026, 12, 4, 17, 30, tzinfo=collector.TZ)
+    with tempfile.TemporaryDirectory() as tmpdir, patch.object(collector, "CLAUDE_QUOTA_CACHE_PATH", Path(tmpdir) / "cache.json"), \
+         patch.object(collector, "claude_usage_from_tui", return_value=dict(fresh)):
+      collector.write_claude_quota_cache(past_reset - timedelta(seconds=collector.CLAUDE_QUOTA_REFRESH + 60), cached)
+      usage = collector.claude_usage(past_reset, now)
+    self.assertNotIn("fable", usage)
 
   def test_claude_status_without_fable_row_has_no_fable_window(self) -> None:
     now = datetime(2026, 10, 12, 10, 0, tzinfo=collector.TZ)

@@ -180,7 +180,9 @@ touching `board_config.h` or the render target.
   has no 5h window (Max 20x since 2026-10-31) and `h5` is `status: "no_limit"`. A
   `Current week (Fable)` row becomes the optional `claude.fable` window; when it is
   present the firmware's Claude tile and detail page show Weekly + Fable instead of
-  5hr + Weekly (and low-quota alerts follow the shown pair). A read younger than
+  5hr + Weekly (and low-quota alerts follow the shown pair). A fresh read that
+  misses the Fable row keeps the last Fable value (`status: "cached"`) until its
+  reset passes, so the tile does not flip layouts. A read younger than
   `DASH_CLAUDE_QUOTA_REFRESH` seconds (default 300) is served as live without
   relaunching the TUI (each launch costs ~30 s CPU). A failed TUI read falls back
   to the last good value for `DASH_CLAUDE_QUOTA_CACHE_TTL` seconds (default 900,

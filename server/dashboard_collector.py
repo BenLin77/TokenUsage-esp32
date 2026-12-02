@@ -921,6 +921,7 @@ def claude_usage(now: datetime, week_start: datetime) -> dict:
   result = claude_usage_from_tui(now)
   tui_usage = normalized_claude_quota(result)
   if tui_usage is not None:
+    keep_previous_fable(tui_usage, now)
     write_claude_quota_cache(now, tui_usage)
     return tui_usage
 
@@ -936,6 +937,23 @@ def claude_usage(now: datetime, week_start: datetime) -> dict:
   # ccusage only knows token totals from local log files. Those totals are not
   # account quota and must never be divided by a guessed token "limit".
   return unknown_usage(reason)
+
+
+def keep_previous_fable(usage: dict, now: datetime) -> None:
+  """A Usage screen read can show the all-models week but miss the Fable row,
+  which flipped the dashboard between Weekly + Fable and 5hr + Weekly. Keep the
+  last Fable reading (as "cached") until its own reset passes."""
+  if "fable" in usage:
+    return
+  previous = read_claude_quota_cache(now, CLAUDE_QUOTA_CACHE_TTL)
+  fable = previous.get("fable") if previous else None
+  if not fable or "used_pct" not in fable:
+    return
+  reset = parse_datetime_target(fable.get("reset", ""), now)
+  if reset is None or reset <= now:
+    return
+  print("claude quota: Fable row missing from /usage, keeping the last reading", file=sys.stderr)
+  usage["fable"] = {**fable, "status": "cached"}
 
 
 def claude_usage_from_tui(now: datetime) -> dict | str:
